@@ -17,8 +17,8 @@ import mindustry.world.blocks.units.UnitFactory;
 import mindustry.world.consumers.ConsumeItems;
 public class Values{
     private static final ObjectMap<String, Double> anchors = ObjectMap.of(
-        "copper", 1.0, "lead", 1.5, "sand", 1.0, "scrap", 1.0, "coal", 3.0, "titanium", 6.0, "thorium", 12.0,
-        "beryllium", 3.0, "tungsten", 10.0, "oxide", 14.0, "spore-pod", 4.0, "fissile-matter", 200.0, "dormant-cyst", 150.0
+        "copper", 1.0, "lead", 1.2, "sand", 0.6, "scrap", 0.5, "coal", 2.0, "titanium", 8.0, "thorium", 30.0,
+        "beryllium", 4.0, "tungsten", 18.0, "oxide", 14.0, "spore-pod", 5.0, "fissile-matter", 200.0, "dormant-cyst", 150.0
     );
     private static ObjectMap<UnlockableContent, Double> table;
     private static int tableVersion = -1;
@@ -76,9 +76,16 @@ public class Values{
         }
         return catalog;
     }
-    public static double rawChance(double input, double target){
-        if(input <= 0 || target <= 0) return 0;
-        return Math.min(Config.active.maxChance, Config.active.houseEdge * input / target);
+    public static double tierFactor(UnlockableContent input, UnlockableContent target){
+        double stake = unit(input), prize = unit(target);
+        if(stake <= 0 || prize <= 0) return 0;
+        double ratio = prize / stake;
+        return ratio <= Config.active.tierGap ? 1.0 : Math.pow(Config.active.tierGap / ratio, 1.5);
+    }
+    public static double rawChance(UnlockableContent input, double inputValue, UnlockableContent target, int count){
+        double prize = unit(target) * count;
+        if(input == null || target == null || inputValue <= 0 || prize <= 0) return 0;
+        return Math.min(Config.active.maxChance, Config.active.houseEdge * inputValue / prize) * tierFactor(input, target);
     }
     public static boolean playable(double chance){
         return chance > 0 && chance >= Config.active.minChance;
@@ -214,6 +221,14 @@ public class Values{
             if(total <= 0 || Config.active.overrides.containsKey(id(input))) continue;
             double floor = worth / total / consume.items[0].amount;
             if(floor > values.get(input, 0.0) + 1.0E-6){
+                values.put(input, floor);
+                raised = true;
+            }
+        }
+        return raised;
+    }
+}
+s.get(input, 0.0) + 1.0E-6){
                 values.put(input, floor);
                 raised = true;
             }
