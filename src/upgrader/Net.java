@@ -155,7 +155,7 @@ public class Net{
         if(Stake.available(team, input) < inputCount) return null;
         int count = clampTarget(team, target, targetCount, input, inputCount);
         if(count < 1 || cooldown(player.uuid()) > 0) return null;
-        double chance = Values.rawChance(Stake.value(team, input, inputCount), Values.unit(target) * count);
+        double chance = Values.rawChance(input, Stake.value(team, input, inputCount), target, count);
         if(!Values.playable(chance)) return null;
         record(player.uuid());
         boolean win = Math.random() < chance;
@@ -228,5 +228,8 @@ public class Net{
     }
     private static void record(String uuid){
         if(Config.active.attemptLimit > 0 && Config.active.attemptWindowSeconds > 0) attempts.get(uuid, Seq::new).add(Time.millis());
+    }
+}
+ttempts.get(uuid, Seq::new).add(Time.millis());
     }
 }
