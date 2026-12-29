@@ -1,0 +1,719 @@
+package upgrader.ui;
+import arc.Core;
+import arc.graphics.g2d.TextureRegion;
+import arc.input.KeyCode;
+import arc.math.Mathf;
+import arc.scene.ui.Dialog;
+import arc.struct.Seq;
+import arc.util.Strings;
+import arc.util.Time;
+import mindustry.Vars;
+import mindustry.ctype.UnlockableContent;
+import mindustry.gen.Unit;
+import mindustry.type.Item;
+import mindustry.type.UnitType;
+import upgrader.Config;
+import upgrader.Net;
+import upgrader.Stake;
+import upgrader.Values;
+import java.util.Locale;
+public class UpgraderDialog{
+    private static final int INPUT_X = 40, INPUT_Y = 34, TARGET_X = 230, TARGET_Y = 34;
+    private static final float WHEEL_CX = 144f, WHEEL_CY = 70f;
+    private static final int INV_X = 63, INV_Y = 160, HOTBAR_Y = 218;
+    private static final int GRID_X = 18, GRID_Y = 58, COLS = 14, ROWS = 8, CELL = 18;
+    private static final int AMOUNT_Y = 82, BAR_Y = 100;
+    private static final String[] PRESETS = {"x2", "x4", "x8", "30%", "50%", "70%"};
+    private static final int[] PRESET_COLORS = {0xffe6eaf2, 0xffe6eaf2, 0xffe6eaf2, 0xffe85714, 0xfff2c94c, 0xff4cd964};
+    private static TextureRegion cards, wheel;
+    private static int wheelKey = -1;
+    private static arc.audio.Sound tickSound, winSound, loseSound, clickSound;
+    private static Dialog dialog;
+    private static View view;
+    public static void init(){
+        tickSound = Vars.tree.loadSound("upgrader-tick");
+        winSound = Vars.tree.loadSound("upgrader-win");
+        loseSound = Vars.tree.loadSound("upgrader-lose");
+        clickSound = Vars.tree.loadSound("upgrader-click");
+    }
+    public static void open(){
+        if(dialog != null && dialog.isShown()) return;
+        if(Vars.player.team().core() == null) return;
+        if(view == null) view = new View();
+        view.reset();
+        dialog = new Dialog();
+        dialog.clearChildren();
+        dialog.setFillParent(true);
+        dialog.add(view).grow();
+        dialog.show();
+        Core.scene.setKeyboardFocus(view);
+        Core.scene.setScrollFocus(view);
+        if(Vars.net.client()) Net.requestConfig();
+        else onCooldown(Net.cooldown(Vars.player.uuid()));
+    }
+    public static void onResult(Net.Result result){
+        if(view != null) view.start(result);
+    }
+    public static void onDeny(){
+        if(view != null) view.waiting = false;
+    }
+    public static void onCooldown(int seconds){
+        if(view != null) view.cooldownUntil = Time.millis() + seconds * 1000L;
+    }
+    static void play(arc.audio.Sound sound, float pitch){
+        if(sound != null) sound.play(0.7f * Core.settings.getInt("sfxvol", 100) / 100f, pitch, 0f);
+    }
+    static void clickSound(){
+        play(clickSound, 1f);
+    }
+    private static String tr(String key, Object... args){
+        return args.length == 0 ? Core.bundle.get("upgrader." + key) : Core.bundle.format("upgrader." + key, args);
+    }
+    private static String format(double value){
+        long rounded = Math.round(value);
+        if(rounded >= 1000000L) return String.format(Locale.ROOT, "%.1fM", rounded / 1000000.0);
+        return rounded >= 10000L ? String.format(Locale.ROOT, "%.1fK", rounded / 1000.0) : Long.toString(rounded);
+    }
+    private static String percent(double chance){
+        return String.format(Locale.ROOT, "%.2f%%", chance * 100.0);
+    }
+    private static class View extends PixelView{
+        private UnlockableContent input, carried, target;
+        private int inputCount, carriedCount, targetCount = 1;
+        boolean waiting;
+        long cooldownUntil;
+        private boolean spinning, spun, spinWin, lastWin, pickerOpen, unitTab, pickerUnits;
+        private long spinStart, spinDuration, flashUntil, endedAt, inputPlaced, targetPlaced, pickerAt, tickAt, lastAct;
+        private float spinAngle, spinChance, shownChance;
+        private int lastTick, scrollRow, invScroll, configSeen;
+        private String query = "";
+        private final Seq<UnlockableContent> filtered = new Seq<>();
+        private final Seq<UnlockableContent> owned = new Seq<>();
+        private final Effects effects = new Effects();
+        void reset(){
+            input = carried = target = null;
+            inputCount = carriedCount = 0;
+            targetCount = 1;
+            waiting = spinning = spun = pickerOpen = false;
+            flashUntil = endedAt = 0;
+            shownChance = 0;
+            query = "";
+            scrollRow = invScroll = 0;
+            effects.clear();
+        }
+        private void close(){
+            carried = null;
+            dialog.hide();
+        }
+        private int owned(UnlockableContent content){
+            return Stake.available(Vars.player.team(), content);
+        }
+        private int available(UnlockableContent content){
+            int count = owned(content);
+            if(content == input && !spinning && !waiting) count -= inputCount;
+            if(content == carried) count -= carriedCount;
+            return Math.max(0, count);
+        }
+        private void collect(){
+            owned.clear();
+            if(unitTab){
+                for(UnitType unit : Vars.content.units()){
+                    if(!Values.blacklisted(unit) && available(unit) > 0) owned.add(unit);
+                }
+            }else{
+                for(Item item : Vars.content.items()){
+                    if(available(item) > 0) owned.add(item);
+                }
+            }
+        }
+        private UnlockableContent inventoryAt(float mx, float my){
+            for(int i = 0; i < 36; i++){
+                int index = i + invScroll * 9;
+                if(index < owned.size && inBox(mx, my, INV_X + i % 9 * CELL, i < 27 ? INV_Y + i / 9 * CELL : HOTBAR_Y, CELL, CELL)) return owned.get(index);
+            }
+            return null;
+        }
+        private void pickUp(float mx, float my, boolean half){
+            if(spinning || waiting) return;
+            if(inBox(mx, my, INPUT_X, INPUT_Y, 18, 18) && input != null){
+                int take = half ? (inputCount + 1) / 2 : inputCount;
+                carried = input;
+                carriedCount = take;
+                inputCount -= take;
+                if(inputCount == 0) input = null;
+                return;
+            }
+            UnlockableContent content = inventoryAt(mx, my);
+            if(content == null || Values.blacklisted(content)) return;
+            int amount = Math.min(Values.limit(content), available(content));
+            carriedCount = half ? (amount + 1) / 2 : amount;
+            carried = content;
+        }
+        private void place(int amount){
+            if(spinning || waiting || carried == null) return;
+            if(input == null || input == carried){
+                int current = input == null ? 0 : inputCount;
+                int moved = Math.min(amount, Values.limit(carried) - current);
+                inputCount = current + moved;
+                input = carried;
+                carriedCount -= moved;
+                if(carriedCount <= 0) carried = null;
+            }else{
+                UnlockableContent swap = input;
+                int swapCount = inputCount;
+                input = carried;
+                inputCount = carriedCount;
+                carried = swap;
+                carriedCount = swapCount;
+            }
+            inputPlaced = Time.millis();
+            play(clickSound, 0.8f);
+        }
+        private int maxCount(){
+            return target == null ? 1 : Values.limit(target);
+        }
+        private void setCount(int count){
+            int next = Mathf.clamp(count, 1, maxCount());
+            if(next != targetCount){
+                targetCount = next;
+                play(clickSound, 1.2f);
+            }
+        }
+        private void setTarget(UnlockableContent content){
+            target = content;
+            targetCount = 1;
+            targetPlaced = Time.millis();
+        }
+        private double inputValue(){
+            return input == null ? 0 : Stake.value(Vars.player.team(), input, inputCount);
+        }
+        private double chance(){
+            if(input == null || target == null) return 0;
+            return Values.rawChance(inputValue(), Values.unit(target) * targetCount);
+        }
+        private int cooldown(){
+            return (int)Math.max(0, (cooldownUntil - Time.millis() + 999) / 1000);
+        }
+        private boolean room(){
+            return target == null || Net.clampTarget(Vars.player.team(), target, targetCount, input, inputCount) >= targetCount;
+        }
+        private boolean canUpgrade(){
+            return !spinning && !waiting && !pickerOpen && cooldown() <= 0 && input != null && target != null && room() && Values.playable(chance());
+        }
+        @Override
+        protected void dragStart(float mx, float my){
+            if(carried == null && !pickerOpen) pickUp(mx, my, false);
+        }
+        @Override
+        protected void released(float mx, float my){
+            if(!pickerOpen && carried != null){
+                if(inBox(mx, my, INPUT_X - 12, INPUT_Y - 12, 42, 42)) place(carriedCount);
+                else carried = null;
+            }
+        }
+        @Override
+        protected void swiped(int direction){
+            if(pickerOpen || carried == null) wheel(direction);
+        }
+        @Override
+        protected void wheel(int direction){
+            if(pickerOpen) scrollRow = Mathf.clamp(scrollRow + direction, 0, maxScroll());
+            else invScroll = Mathf.clamp(invScroll + direction, 0, Math.max(0, (owned.size + 8) / 9 - 4));
+        }
+        @Override
+        protected boolean key(KeyCode key){
+            if(key == KeyCode.escape || key == KeyCode.back){
+                if(pickerOpen) pickerOpen = false;
+                else close();
+            }else if(pickerOpen && key == KeyCode.backspace && !query.isEmpty()){
+                query = query.substring(0, query.length() - 1);
+                refilter();
+            }
+            return true;
+        }
+        @Override
+        protected boolean typed(char symbol){
+            if(pickerOpen && symbol >= 32 && symbol != 127 && query.length() < 64){
+                query += symbol;
+                refilter();
+            }
+            return true;
+        }
+        @Override
+        protected void click(float mx, float my, boolean alternate){
+            if(pickerOpen){
+                clickPicker(mx, my);
+                return;
+            }
+            if(inBox(mx, my, WIDTH - 20, 2, 18, 18)){
+                close();
+                return;
+            }
+            if(spinning || waiting) return;
+            if(inBox(mx, my, 8, 122, 141, 22)){
+                if(canUpgrade()){
+                    play(clickSound, 1f);
+                    carried = null;
+                    waiting = true;
+                    Net.requestStart(input, inputCount, target, targetCount);
+                }
+                return;
+            }
+            for(int i = 0; i < PRESETS.length; i++){
+                if(inBox(mx, my, 155 + i * 21, 122, 20, 22)){
+                    if(input != null) preset(i);
+                    return;
+                }
+            }
+            for(int i = 0; i < 2; i++){
+                if(inBox(mx, my, INV_X + i * 82, 146, 80, 13)){
+                    unitTab = i == 1;
+                    invScroll = 0;
+                    carried = null;
+                    play(clickSound, 1f);
+                    return;
+                }
+            }
+            if(target != null){
+                if(inBox(mx, my, 204, AMOUNT_Y - 2, 16, 15)){
+                    setCount(targetCount - 1);
+                    return;
+                }
+                if(inBox(mx, my, 258, AMOUNT_Y - 2, 16, 15)){
+                    setCount(targetCount + 1);
+                    return;
+                }
+                if(inBox(mx, my, 204, BAR_Y - 4, 70, 13)){
+                    setCount(1 + Math.round(Mathf.clamp((mx - 206) / 66f) * (maxCount() - 1)));
+                    return;
+                }
+            }
+            if(inBox(mx, my, TARGET_X - 2, TARGET_Y - 2, 22, 22)){
+                if(alternate) setTarget(null);
+                else openPicker();
+                play(clickSound, 1f);
+                return;
+            }
+            if(inBox(mx, my, INPUT_X - 2, INPUT_Y - 2, 22, 22)){
+                if(carried != null) place(alternate ? 1 : carriedCount);
+                else pickUp(mx, my, alternate);
+                return;
+            }
+            UnlockableContent content = inventoryAt(mx, my);
+            if(carried != null){
+                carried = null;
+            }else if(content != null){
+                if(Core.input.shift() && !Values.blacklisted(content)){
+                    input = null;
+                    inputCount = 0;
+                    carried = content;
+                    carriedCount = Math.min(Values.limit(content), available(content));
+                    place(carriedCount);
+                }else{
+                    pickUp(mx, my, alternate);
+                }
+            }
+        }
+        private void preset(int index){
+            double value = inputValue();
+            double wanted = index < 3 ? value * (2 << index) : Config.active.houseEdge * value / (index == 3 ? 0.3 : index == 4 ? 0.5 : 0.7);
+            if(wanted <= 0) return;
+            UnlockableContent best = null;
+            int bestCount = 1;
+            double distance = Double.MAX_VALUE;
+            for(UnlockableContent content : Values.catalog()){
+                if(content == input || !Values.allowed(content)) continue;
+                double each = Values.unit(content);
+                int count = Mathf.clamp((int)Math.round(wanted / each), 1, Values.limit(content));
+                double next = Math.abs(each * count - wanted) * (1 + count * 0.001);
+                if(next < distance){
+                    distance = next;
+                    best = content;
+                    bestCount = count;
+                }
+            }
+            if(best != null){
+                setTarget(best);
+                targetCount = bestCount;
+                play(clickSound, 1f);
+            }
+        }
+        private void openPicker(){
+            pickerOpen = true;
+            pickerAt = Time.millis();
+            carried = null;
+            query = "";
+            refilter();
+        }
+        private void refilter(){
+            scrollRow = 0;
+            String text = query.trim().toLowerCase(Locale.ROOT);
+            filtered.clear();
+            for(UnlockableContent content : Values.catalog()){
+                if((content instanceof UnitType) != pickerUnits || !Values.allowed(content)) continue;
+                if(text.isEmpty() || content.name.contains(text) || Strings.stripColors(content.localizedName).toLowerCase(Locale.ROOT).contains(text)) filtered.add(content);
+            }
+        }
+        private int maxScroll(){
+            return Math.max(0, (filtered.size + COLS - 1) / COLS - ROWS);
+        }
+        private void clickPicker(float mx, float my){
+            if(inBox(mx, my, 14, 24, 260, 14)){
+                if(Vars.mobile){
+                    Vars.ui.showTextInput(tr("search"), "", 64, query, false, text -> {
+                        query = text;
+                        refilter();
+                    });
+                }
+                return;
+            }
+            for(int i = 0; i < 2; i++){
+                if(inBox(mx, my, 14 + i * 131, 41, 129, 14)){
+                    pickerUnits = i == 1;
+                    pickerAt = Time.millis();
+                    refilter();
+                    play(clickSound, 1f);
+                    return;
+                }
+            }
+            int first = scrollRow * COLS;
+            for(int i = 0; i < COLS * ROWS && first + i < filtered.size; i++){
+                if(inBox(mx, my, GRID_X + i % COLS * CELL, GRID_Y + i / COLS * CELL, CELL, CELL)){
+                    setTarget(filtered.get(first + i));
+                    play(clickSound, 1f);
+                    pickerOpen = false;
+                    return;
+                }
+            }
+            if(!inBox(mx, my, 8, 18, 272, 214)) pickerOpen = false;
+        }
+        void start(Net.Result result){
+            waiting = false;
+            spinning = spun = true;
+            spinStart = Time.millis();
+            spinDuration = Math.max(1L, result.ticks * 50L);
+            spinChance = result.chance;
+            spinWin = result.win;
+            spinAngle = 1800f + result.angle;
+            lastTick = -1;
+            flashUntil = endedAt = 0;
+            pickerOpen = false;
+            cooldownUntil = Time.millis() + result.cooldown * 1000L;
+        }
+        private float progress(){
+            return Mathf.clamp((Time.millis() - spinStart) / (float)spinDuration);
+        }
+        private float needle(){
+            return spun ? (1f - (float)Math.pow(1f - progress(), 3)) * spinAngle : 0f;
+        }
+        private void finish(){
+            spinning = false;
+            lastWin = spinWin;
+            endedAt = Time.millis();
+            flashUntil = endedAt + 1800;
+            play(spinWin ? winSound : loseSound, 1f);
+            if(spinWin){
+                effects.confetti(WHEEL_CX, WHEEL_CY, 90);
+                input = target;
+                inputCount = Math.min(targetCount, Values.limit(target));
+                inputPlaced = endedAt + 450;
+            }else{
+                if(input != null) effects.shatter(input.uiIcon, INPUT_X + 1, INPUT_Y + 1);
+                input = null;
+                inputCount = 0;
+            }
+        }
+        @Override
+        public void act(float delta){
+            super.act(delta);
+            if(Vars.state.isMenu() || Vars.player.team().core() == null){
+                if(dialog.isShown()) close();
+                return;
+            }
+            float step = Math.min(0.05f, (Time.millis() - lastAct) / 1000f);
+            lastAct = Time.millis();
+            if(configSeen != Config.version){
+                configSeen = Config.version;
+                if(pickerOpen) refilter();
+            }
+            if(target != null && !spinning && !Values.allowed(target)) target = null;
+            boolean settled = !spinning && !waiting && Time.millis() - endedAt > 1500;
+            if(input != null && settled){
+                inputCount = Math.min(inputCount, owned(input));
+                if(inputCount <= 0) input = null;
+            }
+            float wanted = spinning || flashUntil > Time.millis() ? spinChance : (float)chance();
+            shownChance = Mathf.lerp(shownChance, wanted, Math.min(1f, step * 12f));
+            if(Math.abs(shownChance - wanted) < 0.0005f) shownChance = wanted;
+            if(!spinning) return;
+            float progress = progress();
+            if(progress >= 1f){
+                finish();
+                return;
+            }
+            double angle = Math.toRadians(needle() % 360f);
+            effects.sparks(WHEEL_CX + (float)Math.sin(angle) * 46f, WHEEL_CY - (float)Math.cos(angle) * 46f, Style.GOLD);
+            int tick = (int)((Time.millis() - spinStart) / 50);
+            int interval = progress < 0.55f ? 2 : progress < 0.85f ? 4 : 7;
+            if(tick != lastTick && tick % interval == 0){
+                lastTick = tick;
+                tickAt = Time.millis();
+                play(tickSound, 1.7f);
+            }
+        }
+        private static void bakeCards(){
+            Style.Canvas canvas = new Style.Canvas(WIDTH, HEIGHT);
+            for(int cx : new int[]{8, 198}){
+                Style.card(canvas, cx, 22, cx + 82, 116, 5, Style.CARD_BORDER, Style.CARD_TOP, Style.CARD_BOTTOM);
+                Style.hexGrid(canvas, cx + 2, 24, cx + 80, 114, 9f, Style.HEX);
+            }
+            Style.slot(canvas, INPUT_X, INPUT_Y);
+            Style.slot(canvas, TARGET_X, TARGET_Y);
+            for(int i = 0; i < 36; i++) Style.slot(canvas, INV_X + i % 9 * CELL, i < 27 ? INV_Y + i / 9 * CELL : HOTBAR_Y);
+            cards = canvas.bake();
+        }
+        private static void bakeWheel(float sweep){
+            if(wheel != null) wheel.texture.dispose();
+            Style.Canvas canvas = new Style.Canvas(100, 100);
+            Style.arc(canvas, 50, 50, 0, 49, 0, 360, Style.FACE, Style.FACE, false);
+            Style.ticks(canvas, 50, 50, 43, 47, 60, 5, Style.ROOT_BORDER, 0xff6b7592);
+            Style.arc(canvas, 50, 50, 30, 41, 0, 360, Style.TRACK, Style.TRACK, false);
+            Style.arc(canvas, 50, 50, 30, 41, 0, sweep, Style.ZONE_FROM, Style.ZONE_TO, false);
+            Style.arc(canvas, 50, 50, 0, 29, 0, 360, Style.FACE, Style.FACE, false);
+            wheel = canvas.bake();
+        }
+        @Override
+        protected void paint(){
+            long now = Time.millis();
+            float since = (now - endedAt) / 1000f;
+            boolean shaking = !lastWin && since < 0.5f;
+            offsetX = shaking ? Mathf.sin(since * 90f) * 5f * (1f - since * 2f) : 0f;
+            offsetY = shaking ? Mathf.cos(since * 70f) * 3f * (1f - since * 2f) : 0f;
+            if(cards == null) bakeCards();
+            collect();
+            panel();
+            image(cards, 0, 0, WIDTH, HEIGHT);
+            drawAmbient(now);
+            drawTitle();
+            drawCards(now);
+            drawAmount();
+            drawWheel(now);
+            drawInventory();
+            if(!pickerOpen) drawButtons(now);
+            if(since < 0.6f) rect(2, 2, WIDTH - 4, HEIGHT - 4, fade(lastWin ? 0x66ffd84a : 0x66ff2d2d, 1f - since / 0.6f));
+            if(lastWin && since < 0.9f){
+                for(int ring = 0; ring < 3; ring++){
+                    float t = since / 0.9f - ring * 0.12f;
+                    if(t <= 0) continue;
+                    for(int i = 0; i < 48; i++){
+                        float angle = i * 7.5f + ring * 3f, r = 45f + t * 110f;
+                        float px = WHEEL_CX + Mathf.cosDeg(angle) * r, py = WHEEL_CY + Mathf.sinDeg(angle) * r;
+                        if(inBox(px, py, 2, 2, WIDTH - 4, HEIGHT - 4)) rect(px, py, 2, 2, fade(Style.GOLD, 1f - t));
+                    }
+                }
+                if(since < 0.45f && input != null){
+                    float t = since / 0.45f, e = t * t * (3f - 2f * t);
+                    float px = Mathf.lerp(WHEEL_CX - 8, INPUT_X + 1, e), py = Mathf.lerp(WHEEL_CY - 8, INPUT_Y + 1, e) - Mathf.sin(t * Mathf.PI) * 40f;
+                    float size = 16f + Mathf.sin(t * Mathf.PI) * 16f;
+                    icon(input.uiIcon, px - (size - 16) / 2f, py - (size - 16) / 2f, size, 1f);
+                }
+            }
+            effects.draw(this);
+            if(pickerOpen) drawPicker(now);
+            else drawTooltips();
+            if(carried != null) stack(carried, carriedCount, mouseX - 8, mouseY - 8 + Mathf.sin(now / 120f), 18f);
+        }
+        private void drawAmbient(long now){
+            for(int cx : new int[]{8, 198}){
+                float y = 24 + (now / 30 + cx) % 88;
+                rect(cx + 2, y, 78, 2, 0x14f2c94c);
+                rect(cx + 2, y + 2, 78, 1, 0x0af2c94c);
+                for(int i = 0; i < 5; i++){
+                    float t = ((now / 2200f) + i * 0.2f) % 1f;
+                    rect(cx + 8 + (i * 37) % 66, 112 - t * 84, 1, 1, fade(0x80f2c94c, Mathf.sin(t * Mathf.PI)));
+                }
+            }
+        }
+        private void drawTitle(){
+            String title = tr("title");
+            float size = Math.min(1.5f, 240f / Math.max(1f, textWidth(title)));
+            text(title, (float)Math.floor(144 - textWidth(title) * size / 2f), 6, size, Style.TEXT, true);
+            text("×", WIDTH - 13, 6, hover(WIDTH - 20, 2, 18, 18) ? 0xffffffff : Style.DIM, true);
+        }
+        private float bounce(long since){
+            float t = (Time.millis() - since) / 300f;
+            return t < 0 || t >= 1 ? 1f : 1f + Mathf.sin(t * Mathf.PI) * 0.45f;
+        }
+        private void stack(UnlockableContent content, int count, float ix, float iy, float size){
+            icon(content.uiIcon, ix - (size - 16) / 2f, iy - (size - 16) / 2f, size, 1f);
+            if(count > 1) count(count, ix + 16, iy + 16);
+        }
+        private void drawCards(long now){
+            float bob = Mathf.sin(now / 350f);
+            if(input == null){
+                block(tr("pick_input"), tr("pick_input_hint"), 49, 56, 74, 58);
+                if(carried != null) glow(INPUT_X, INPUT_Y, now);
+            }else{
+                if(!(lastWin && now - endedAt < 450)) stack(input, inputCount, INPUT_X + 1, INPUT_Y + 1 + bob * 0.7f, 16f * bounce(inputPlaced));
+                centered(input.localizedName, 49, 57, 76, Style.TEXT);
+                centered(tr("value", format(inputValue())), 49, 68, 76, Style.DIM);
+            }
+            if(target == null){
+                block(tr("pick_target"), tr("pick_target_hint"), 239, 56, 74, 58);
+                if(input != null) glow(TARGET_X, TARGET_Y, now);
+            }else{
+                stack(target, 1, TARGET_X + 1, TARGET_Y + 1 - bob * 0.7f, 16f * bounce(targetPlaced));
+                centered(target.localizedName, 239, 56, 76, Style.TEXT);
+                centered(tr("value", format(Values.unit(target) * targetCount)), 239, 66, 76, Style.DIM);
+            }
+        }
+        private void glow(int x, int y, long now){
+            int color = fade(Style.GOLD, 0.35f + 0.35f * Mathf.sin(now / 180f));
+            rect(x - 2, y - 2, 22, 1, color);
+            rect(x - 2, y + 19, 22, 1, color);
+            rect(x - 2, y - 1, 1, 20, color);
+            rect(x + 19, y - 1, 1, 20, color);
+        }
+        private void drawAmount(){
+            if(target == null) return;
+            int max = maxCount();
+            targetCount = Mathf.clamp(targetCount, 1, max);
+            button(206, AMOUNT_Y - 1, 13, 13, "-", Style.TEXT, false, targetCount > 1);
+            button(259, AMOUNT_Y - 1, 13, 13, "+", Style.TEXT, false, targetCount < max);
+            centered(Integer.toString(targetCount), 239, AMOUNT_Y + 2, 36, Style.GOLD);
+            Style.rounded(this, 206, BAR_Y, 272, BAR_Y + 5, 2, Style.TRACK, Style.TRACK);
+            int filled = 206 + (max > 1 ? Math.round(66f * (targetCount - 1) / (max - 1)) : 66);
+            Style.rounded(this, 206, BAR_Y, Math.max(208, filled), BAR_Y + 5, 2, Style.ZONE_FROM, Style.ZONE_TO);
+            Style.rounded(this, filled - 2, BAR_Y - 2, filled + 2, BAR_Y + 7, 2, Style.GOLD, Style.GOLD);
+        }
+        private void drawWheel(long now){
+            float needle = needle() % 360f;
+            float sweep = Math.max(shownChance * 360f, 1.2f);
+            int key = Math.round(sweep * 4f);
+            if(key != wheelKey || wheel == null){
+                wheelKey = key;
+                bakeWheel(sweep);
+            }
+            image(wheel, WHEEL_CX - 50, WHEEL_CY - 50, 100, 100);
+            if(!spinning){
+                for(int i = 0; i < 3; i++){
+                    float angle = now / 14f + i * 120f;
+                    rect(WHEEL_CX + Mathf.cosDeg(angle) * 49f, WHEEL_CY + Mathf.sinDeg(angle) * 49f, 2, 2, 0x90f2c94c);
+                }
+            }else{
+                float speed = 1f - progress();
+                for(int i = 5; i > 0; i--){
+                    Style.arc(this, WHEEL_CX, WHEEL_CY, 30, 41, needle - i * 14f * speed, 14f * speed, fade(0x60ffffff, 1f - i / 6f), fade(0x60ffffff, 1f - i / 6f), false);
+                }
+            }
+            float kick = spinning ? Math.max(0f, 1f - (now - tickAt) / 90f) * 3f : 0f;
+            Style.arc(this, WHEEL_CX, WHEEL_CY, 28, 42, needle - 0.8f, 1.6f, 0xffffffff, 0xffffffff, true);
+            Style.pointer(this, WHEEL_CX, WHEEL_CY, 43 - kick, 49, needle, 4.5f, Style.GOLD);
+            String value = percent(shownChance);
+            float size = 1.4f * (now - endedAt < 300 ? 1f + Mathf.sin((now - endedAt) / 300f * Mathf.PI) * 0.3f : 1f);
+            boolean low = input != null && target != null && !Values.playable(chance());
+            text(value, WHEEL_CX - textWidth(value) * size / 2f, WHEEL_CY - 12, size, Style.chanceColor(shownChance), true);
+            String caption = tr("chance");
+            int captionColor = Style.DIM;
+            if(spinning){
+                caption = tr("spinning");
+                captionColor = 0xffffff55;
+            }else if(flashUntil > now){
+                caption = tr(lastWin ? "success" : "failure");
+                captionColor = lastWin ? 0xff55ff55 : 0xffff5555;
+            }else if(low){
+                caption = tr("too_low");
+                captionColor = 0xffff5555;
+            }else if(!room()){
+                caption = tr("unit_cap");
+                captionColor = 0xffff5555;
+            }
+            centered(caption, WHEEL_CX, WHEEL_CY + 4, 54, captionColor);
+        }
+        private void drawButtons(long now){
+            boolean active = canUpgrade();
+            boolean lit = active && hover(8, 122, 141, 22);
+            if(active){
+                float pulse = 0.25f + 0.2f * Mathf.sin(now / 220f);
+                Style.rounded(this, 6, 120, 151, 146, 5, fade(Style.GOLD, pulse), fade(Style.GOLD, pulse));
+                Style.card(this, 8, 122, 149, 144, 4, 0xff6e5416, lit ? 0xffeacb6a : 0xffe0b841, lit ? 0xffc19a44 : 0xffb0821f);
+                float shine = (now % 2200) / 2200f * 220f - 30f;
+                for(int row = 0; row < 20; row++){
+                    float from = Math.max(10f, 8 + shine - row * 0.6f), to = Math.min(147f, 8 + shine - row * 0.6f + 14f);
+                    if(to > from) rect(from, 123 + row, to - from, 1, 0x50ffffff);
+                }
+            }else{
+                Style.card(this, 8, 122, 149, 144, 4, 0xff2a2f3c, 0xff272b38, 0xff20232e);
+            }
+            String label = cooldown() > 0 ? tr("cooldown", cooldown()) : tr("upgrade");
+            int labelColor = active ? 0xff241a03 : 0xff5a6172;
+            float size = Math.min(1f, 120f / Math.max(1f, textWidth(label)));
+            float tx = 8 + (141 - textWidth(label) * size + 12) / 2f;
+            text(label, tx, 129, size, labelColor, false);
+            float hop = active ? Math.abs(Mathf.sin(now / 250f)) * 2f : 0f;
+            for(int row = 0; row < 3; row++){
+                for(int part = 0; part < 2; part++){
+                    rect(tx - 8 - row, 130 - hop + row + part * 3, 1, 1, labelColor);
+                    rect(tx - 8 + row, 130 - hop + row + part * 3, 1, 1, labelColor);
+                }
+            }
+            for(int i = 0; i < PRESETS.length; i++) button(155 + i * 21, 122, 20, 22, PRESETS[i], PRESET_COLORS[i], false, !spinning && !waiting && input != null);
+        }
+        private void drawInventory(){
+            button(INV_X, 146, 80, 13, tr("tab.items"), Style.DIM, !unitTab, true);
+            button(INV_X + 82, 146, 80, 13, tr("tab.units"), Style.DIM, unitTab, true);
+            invScroll = Mathf.clamp(invScroll, 0, Math.max(0, (owned.size + 8) / 9 - 4));
+            for(int i = 0; i < 36; i++){
+                int index = i + invScroll * 9;
+                if(index >= owned.size) break;
+                int sx = INV_X + i % 9 * CELL, sy = i < 27 ? INV_Y + i / 9 * CELL : HOTBAR_Y;
+                boolean over = !pickerOpen && hover(sx, sy, CELL, CELL);
+                if(over) rect(sx + 1, sy + 1, 16, 16, 0x40ffffff);
+                UnlockableContent content = owned.get(index);
+                icon(content.uiIcon, sx + 1, sy + (over ? 0 : 1), 16, 1f);
+                count(available(content), sx + 17, sy + 17);
+            }
+            if(owned.isEmpty()) centered(tr(unitTab ? "no_units" : "no_items"), 144, 180, 158, Style.DIM);
+        }
+        private void drawTooltips(){
+            if(carried != null) return;
+            UnlockableContent shown = null;
+            if(target != null && hover(TARGET_X, TARGET_Y, 18, 18)) shown = target;
+            else if(input != null && hover(INPUT_X, INPUT_Y, 18, 18)) shown = input;
+            else shown = inventoryAt(mouseX, mouseY);
+            if(shown != null) tooltip(Seq.with(shown.localizedName, tr("value", format(Values.unit(shown)))), Seq.with(0xffffffff, 0xffaaaaaa));
+        }
+        private void drawPicker(long now){
+            Style.card(this, 8, 18, 280, 232, 5, Style.ROOT_BORDER, Style.FACE, 0xff0d0f16);
+            Style.card(this, 14, 24, 274, 38, 2, 0xffa0a0a0, 0xff000000, 0xff000000);
+            if(query.isEmpty()) text(tr("search"), 18, 27, 0xff555555, true);
+            else fitted(query + (now / 300 % 2 == 0 ? "_" : ""), 18, 27, 250, 0xffe0e0e0, true);
+            button(14, 41, 129, 14, tr("tab.items"), Style.TEXT, !pickerUnits, true);
+            button(145, 41, 129, 14, tr("tab.units"), Style.TEXT, pickerUnits, true);
+            int first = scrollRow * COLS;
+            UnlockableContent hovered = null;
+            for(int i = 0; i < COLS * ROWS && first + i < filtered.size; i++){
+                int cx = GRID_X + i % COLS * CELL, cy = GRID_Y + i / COLS * CELL;
+                boolean over = hover(cx, cy, CELL, CELL);
+                float t = Mathf.clamp((now - pickerAt - (i % COLS + i / COLS) * 14f) / 180f);
+                if(t <= 0) continue;
+                UnlockableContent content = filtered.get(first + i);
+                rect(cx, cy, CELL, CELL, over ? 0xff3c4460 : Style.SLOT_BG);
+                float size = 16f * backOut(t) * (over ? 1.15f : 1f);
+                icon(content.uiIcon, cx + 9 - size / 2f, cy + 9 - size / 2f, size, t);
+                if(content instanceof UnitType unit && unit.naval) rect(cx + 14, cy + 2, 2, 2, 0xff55aaff);
+                if(over) hovered = content;
+            }
+            if(filtered.isEmpty()) centered(tr("nothing"), 144, 110, 250, Style.DIM);
+            centered(tr("picker_footer", filtered.size, scrollRow + 1, maxScroll() + 1), 144, 218, 260, Style.DIM);
+            if(hovered == null) return;
+            Seq<String> lines = Seq.with(hovered.localizedName, tr("value", format(Values.unit(hovered))));
+            Seq<Integer> colors = Seq.with(0xffffffff, 0xffaaaaaa);
+            if(input != null){
+                lines.add(tr("estimate", percent(Values.rawChance(inputValue(), Values.unit(hovered)))));
+                colors.add(0xff55ff55);
+            }
+            tooltip(lines, colors);
+        }
+    }
+}
