@@ -10,7 +10,7 @@ public class Config{
     public static int version;
     public double houseEdge = 0.9;
     public double minChance = 0.01;
-    public double maxChance = 0.8;
+    public double maxChance = 0.99;
     public int spinTicks = 70;
     public int itemLimit = 100;
     public int unitLimit = 8;
