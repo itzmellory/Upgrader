@@ -5,7 +5,7 @@ import arc.struct.ObjectSet;
 import arc.util.Log;
 import arc.util.serialization.Jval;
 public class Config{
-    private static final String KEY = "upgrader-balance-2";
+    private static final String KEY = "upgrader-balance-3";
     public static Config active = new Config();
     public static int version;
     public double houseEdge = 0.9;
@@ -18,7 +18,8 @@ public class Config{
     public int attemptWindowSeconds = 60;
     public double globalMultiplier = 1.0;
     public double unitMultiplier = 1.5;
-    public double craftMultiplier = 1.2;
+    public double craftMultiplier = 1.3;
+    public double tierGap = 4.0;
     public final ObjectMap<String, Double> overrides = new ObjectMap<>();
     public final ObjectMap<String, Double> multipliers = new ObjectMap<>();
     public final ObjectSet<String> blacklist = new ObjectSet<>();
@@ -45,6 +46,7 @@ public class Config{
         unitLimit = (int)clamp(unitLimit, 1, 8);
         unitMultiplier = clamp(unitMultiplier, 0.1, 10);
         craftMultiplier = clamp(craftMultiplier, 1, 3);
+        tierGap = clamp(tierGap, 1, 50);
         attemptLimit = (int)clamp(attemptLimit, 0, 10000);
         attemptWindowSeconds = (int)clamp(attemptWindowSeconds, 0, 86400);
         globalMultiplier = clamp(globalMultiplier, 0.01, 1000);
@@ -62,6 +64,7 @@ public class Config{
         root.put("unitLimit", Jval.valueOf(unitLimit));
         root.put("unitMultiplier", Jval.valueOf(unitMultiplier));
         root.put("craftMultiplier", Jval.valueOf(craftMultiplier));
+        root.put("tierGap", Jval.valueOf(tierGap));
         root.put("attemptLimit", Jval.valueOf(attemptLimit));
         root.put("attemptWindowSeconds", Jval.valueOf(attemptWindowSeconds));
         root.put("globalMultiplier", Jval.valueOf(globalMultiplier));
@@ -89,6 +92,7 @@ public class Config{
             config.unitLimit = (int)number(root, "unitLimit", config.unitLimit);
             config.unitMultiplier = number(root, "unitMultiplier", config.unitMultiplier);
             config.craftMultiplier = number(root, "craftMultiplier", config.craftMultiplier);
+            config.tierGap = number(root, "tierGap", config.tierGap);
             config.attemptLimit = (int)number(root, "attemptLimit", config.attemptLimit);
             config.attemptWindowSeconds = (int)number(root, "attemptWindowSeconds", config.attemptWindowSeconds);
             config.globalMultiplier = number(root, "globalMultiplier", config.globalMultiplier);
