@@ -21,6 +21,7 @@ import mindustry.gen.Player;
 import mindustry.type.Item;
 import mindustry.type.UnitType;
 import mindustry.world.Tile;
+import mindustry.gen.Unit;
 import upgrader.ui.UpgraderDialog;
 public class Net{
     private static final Seq<Pending> pending = new Seq<>();
@@ -47,6 +48,7 @@ public class Net{
         });
         Events.on(SaveWriteEvent.class, e -> flush());
         Events.on(WorldLoadEvent.class, e -> {
+            Water.reset();
             if(Vars.net.client()){
                 canEdit = false;
                 Core.app.post(Net::requestConfig);
@@ -135,31 +137,34 @@ public class Net{
             UpgraderDialog.onResult(result);
         }
     }
-    public static boolean infinite(Team team){
-        return Vars.state.rules.infiniteResources || team.rules().infiniteResources;
-    }
-    public static int clampTarget(Team team, UnlockableContent target, int count){
-        int max = Math.min(Config.active.maxTargetCount, target instanceof UnitType ? 16 : Config.active.stackSize);
+    public static int clampTarget(Team team, UnlockableContent target, int count, UnlockableContent input, int inputCount){
+        int max = Values.limit(target);
         if(target instanceof UnitType unit && unit.useUnitCap){
             int waiting = pending.sum(p -> p.team == team && p.target == unit ? p.count : 0);
-            max = Math.min(max, Math.max(0, Units.getCap(team) - team.data().countType(unit) - waiting));
+            int freed = input == unit ? inputCount : 0;
+            max = Math.min(max, Math.max(0, Units.getCap(team) - team.data().countType(unit) + freed - waiting));
         }
         return Math.max(0, Math.min(max, count));
     }
     private static Result start(Player player, UnlockableContent input, int inputCount, UnlockableContent target, int targetCount){
-        if(player == null || !(input instanceof Item item) || target == null) return null;
+        if(player == null || input == null || target == null) return null;
         Team team = player.team();
         Building core = team.core();
-        if(core == null || Values.blacklisted(input) || Values.blacklisted(target)) return null;
-        if(inputCount < 1 || inputCount > Config.active.stackSize) return null;
-        if(!infinite(team) && core.items.get(item) < inputCount) return null;
-        if(target instanceof UnitType unit && (unit.isBanned() || !Units.canCreate(team, unit))) return null;
-        int count = clampTarget(team, target, targetCount);
+        if(core == null || Values.blacklisted(input) || !Values.allowed(target)) return null;
+        if(inputCount < 1 || inputCount > Values.limit(input)) return null;
+        if(Stake.available(team, input) < inputCount) return null;
+        int count = clampTarget(team, target, targetCount, input, inputCount);
         if(count < 1 || cooldown(player.uuid()) > 0) return null;
+        double chance = Values.rawChance(Stake.value(team, input, inputCount), Values.unit(target) * count);
+        if(!Values.playable(chance)) return null;
         record(player.uuid());
-        double chance = Values.chance(Values.unit(input) * inputCount, Values.unit(target) * count);
         boolean win = Math.random() < chance;
-        if(!infinite(team)) core.items.remove(item, inputCount);
+        if(input instanceof Item item){
+            core.items.remove(item, inputCount);
+        }else{
+            Seq<Unit> units = Stake.units(team, (UnitType)input);
+            for(int i = 0; i < inputCount; i++) Call.unitDespawn(units.get(i));
+        }
         Result result = new Result();
         result.win = win;
         result.chance = (float)chance;
@@ -200,23 +205,16 @@ public class Net{
         }
         UnitType unit = (UnitType)win.target;
         float x = core.x, y = core.y + core.block.size * Vars.tilesize;
+        float spread = 12f;
         if(unit.naval){
-            Tile best = null;
-            float distance = Float.MAX_VALUE;
-            for(Tile tile : Vars.world.tiles){
-                if(!tile.floor().isLiquid || tile.solid()) continue;
-                float next = core.dst2(tile.worldx(), tile.worldy());
-                if(next < distance){
-                    distance = next;
-                    best = tile;
-                }
-            }
-            if(best != null){
-                x = best.worldx();
-                y = best.worldy();
+            Tile tile = Water.find(unit, core.x, core.y);
+            if(tile != null){
+                x = tile.worldx();
+                y = tile.worldy();
+                spread = 3f;
             }
         }
-        for(int i = 0; i < win.count; i++) unit.spawn(win.team, x + Mathf.range(12f), y + Mathf.range(12f));
+        for(int i = 0; i < win.count; i++) unit.spawn(win.team, x + Mathf.range(spread), y + Mathf.range(spread));
     }
     public static int cooldown(String uuid){
         int limit = Config.active.attemptLimit;
