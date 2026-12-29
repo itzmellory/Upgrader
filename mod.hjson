@@ -1,0 +1,8 @@
+displayName: "Upgrader"
+name: "upgrader"
+author: "port of Upgrader by EXEcheINZ"
+main: "upgrader.UpgraderMod"
+description: "Gambling-style upgrader: risk resources for a shot at better ones or units."
+version: "1.3.2"
+minGameVersion: 160
+java: true
