@@ -1,5 +1,13 @@
-name: Build Mod
-on: [push, pull_request, workflow_dispatch]
+name: Build and Release
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build-${{ github.ref }}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,7 +21,6 @@ jobs:
     - name: Build mod jar
       run: |
         BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-        echo "$BUILD_TOOLS" >> $GITHUB_PATH
         export PATH="$BUILD_TOOLS:$PATH"
         chmod +x ./gradlew
         ./gradlew deploy
@@ -22,3 +29,15 @@ jobs:
       with:
         name: upgrader
         path: build/libs/upgrader.jar
+    - name: Create release
+      if: github.event_name != 'pull_request'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        VERSION=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\} *$/\1/p' mod.hjson)
+        TAG="v${VERSION}-build.${GITHUB_RUN_NUMBER}"
+        if gh release view "$TAG" > /dev/null 2>&1; then
+          gh release upload "$TAG" build/libs/upgrader.jar --clobber
+        else
+          gh release create "$TAG" build/libs/upgrader.jar --target "$GITHUB_SHA" --title "Upgrader $TAG" --generate-notes --latest
+        fi
