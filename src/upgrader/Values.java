@@ -49,7 +49,18 @@ public class Values{
         return 0;
     }
     public static double unit(UnlockableContent content){
-        return raw(content) * Config.active.globalMultiplier * Config.active.multipliers.get(id(content), 1.0);
+        double type = content instanceof UnitType ? Config.active.unitMultiplier : 1.0;
+        return raw(content) * type * Config.active.globalMultiplier * Config.active.multipliers.get(id(content), 1.0);
+    }
+    public static int limit(UnlockableContent content){
+        return content instanceof UnitType ? Config.active.unitLimit : Config.active.itemLimit;
+    }
+    public static boolean allowed(UnlockableContent content){
+        if(blacklisted(content)) return false;
+        if(content instanceof UnitType unit){
+            return !unit.isBanned() && unit.isOnPlanet(Vars.state.getPlanet()) && (!unit.naval || Water.exists(unit));
+        }
+        return true;
     }
     public static Seq<UnlockableContent> catalog(){
         ensure();
@@ -65,9 +76,12 @@ public class Values{
         }
         return catalog;
     }
-    public static double chance(double input, double target){
+    public static double rawChance(double input, double target){
         if(input <= 0 || target <= 0) return 0;
-        return Math.max(Config.active.minChance, Math.min(Config.active.maxChance, Config.active.houseEdge * input / target));
+        return Math.min(Config.active.maxChance, Config.active.houseEdge * input / target);
+    }
+    public static boolean playable(double chance){
+        return chance > 0 && chance >= Config.active.minChance;
     }
     private static void ensure(){
         if(table != null && tableVersion == Config.version) return;
@@ -144,13 +158,14 @@ public class Values{
         return out;
     }
     private static void relax(Seq<Recipe> recipes, ObjectMap<UnlockableContent, Double> values, ObjectSet<UnlockableContent> fixed){
-        for(int pass = 0; pass < 16; pass++){
+        for(int pass = 0; pass < 24; pass++){
             boolean changed = false;
             for(Recipe recipe : recipes){
                 if(fixed.contains(recipe.result)) continue;
                 double cost = recipe.cost(values);
                 if(Double.isInfinite(cost)) continue;
                 cost = Math.max(1, cost);
+                if(recipe.result instanceof Item) cost *= Config.active.craftMultiplier;
                 Double current = values.get(recipe.result);
                 if(current == null || cost < current - 1.0E-6){
                     values.put(recipe.result, cost);
