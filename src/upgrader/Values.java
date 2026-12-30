@@ -1,210 +1,121 @@
 package upgrader;
+import arc.Core;
 import arc.struct.ObjectMap;
 import arc.struct.ObjectSet;
-import arc.struct.Seq;
-import mindustry.Vars;
-import mindustry.ctype.UnlockableContent;
-import mindustry.type.Item;
-import mindustry.type.ItemStack;
-import mindustry.type.UnitType;
-import mindustry.world.Block;
-import mindustry.world.blocks.production.GenericCrafter;
-import mindustry.world.consumers.Consume;
-import mindustry.world.consumers.ConsumeItems;
-import mindustry.world.consumers.ConsumeLiquidBase;
-public class Values{
-    private static final ObjectMap<String, Double> anchors = ObjectMap.of(
-        "copper", 1.0, "lead", 1.0, "sand", 0.5, "scrap", 0.6, "coal", 1.5, "titanium", 5.0, "thorium", 13.0,
-        "beryllium", 3.0, "tungsten", 8.0, "spore-pod", 2.0, "fissile-matter", 40.0, "dormant-cyst", 30.0
-    );
-    private static ObjectMap<UnlockableContent, Double> table;
-    private static int tableVersion = -1;
-    private static Seq<UnlockableContent> catalog;
-    public static String id(UnlockableContent content){
-        return (content instanceof UnitType ? "unit:" : "item:") + content.name;
+import arc.util.Log;
+import arc.util.serialization.Jval;
+public class Config{
+    private static final String KEY = "upgrader-balance-5";
+    public static Config active = new Config();
+    public static int version;
+    public double houseEdge = 0.9;
+    public double minChance = 0.01;
+    public double maxChance = 0.8;
+    public int spinTicks = 70;
+    public int itemLimit = 500;
+    public int unitLimit = 16;
+    public int attemptLimit = 10;
+    public int attemptWindowSeconds = 60;
+    public double globalMultiplier = 1.0;
+    public double unitMultiplier = 1.0;
+    public double craftMultiplier = 1.2;
+    public double tierGap = 3.0;
+    public final ObjectMap<String, Double> overrides = new ObjectMap<>();
+    public final ObjectMap<String, Double> multipliers = new ObjectMap<>();
+    public final ObjectSet<String> blacklist = new ObjectSet<>();
+    public static Config stored(){
+        return parse(Core.settings.getString(KEY, "{}"));
     }
-    public static UnlockableContent find(String id){
-        if(id == null) return null;
-        if(id.startsWith("unit:")) return Vars.content.unit(id.substring(5));
-        if(id.startsWith("item:")) return Vars.content.item(id.substring(5));
-        return null;
+    public static void use(Config config){
+        active = config;
+        version++;
     }
-    public static boolean builtInBlacklisted(UnlockableContent content){
-        if(content instanceof UnitType unit){
-            return unit.internal || unit.isHidden() || raw(content) <= 0;
-        }
-        return ((Item)content).hidden;
+    public void save(){
+        Core.settings.put(KEY, write());
+        Core.settings.forceSave();
     }
-    public static boolean blacklisted(UnlockableContent content){
-        return builtInBlacklisted(content) || Config.active.blacklist.contains(id(content));
+    public Config copy(){
+        return parse(write());
     }
-    public static double raw(UnlockableContent content){
-        ensure();
-        Double value = table.get(content);
-        if(value != null) return value;
-        if(content instanceof Item item) return Math.max(2.0, 1.0 + item.hardness * 2.0 + item.cost * 2.0);
-        return 0;
+    public void sanitize(){
+        houseEdge = clamp(houseEdge, 0.01, 1);
+        minChance = clamp(minChance, 0, 1);
+        maxChance = Math.max(clamp(maxChance, 0.01, 1), minChance);
+        spinTicks = (int)clamp(spinTicks, 20, 600);
+        itemLimit = (int)clamp(itemLimit, 1, 500);
+        unitLimit = (int)clamp(unitLimit, 1, 16);
+        unitMultiplier = clamp(unitMultiplier, 0.1, 10);
+        craftMultiplier = clamp(craftMultiplier, 1, 3);
+        tierGap = clamp(tierGap, 1, 50);
+        attemptLimit = (int)clamp(attemptLimit, 0, 10000);
+        attemptWindowSeconds = (int)clamp(attemptWindowSeconds, 0, 86400);
+        globalMultiplier = clamp(globalMultiplier, 0.01, 1000);
     }
-    public static double unit(UnlockableContent content){
-        double type = content instanceof UnitType ? Config.active.unitMultiplier : 1.0;
-        return raw(content) * type * Config.active.globalMultiplier * Config.active.multipliers.get(id(content), 1.0);
+    public static double clamp(double value, double min, double max){
+        return value >= min ? Math.min(value, max) : min;
     }
-    public static int limit(UnlockableContent content){
-        return content instanceof UnitType ? Config.active.unitLimit : Config.active.itemLimit;
+    public String write(){
+        Jval root = Jval.newObject();
+        root.put("houseEdge", Jval.valueOf(houseEdge));
+        root.put("minChance", Jval.valueOf(minChance));
+        root.put("maxChance", Jval.valueOf(maxChance));
+        root.put("spinTicks", Jval.valueOf(spinTicks));
+        root.put("itemLimit", Jval.valueOf(itemLimit));
+        root.put("unitLimit", Jval.valueOf(unitLimit));
+        root.put("unitMultiplier", Jval.valueOf(unitMultiplier));
+        root.put("craftMultiplier", Jval.valueOf(craftMultiplier));
+        root.put("tierGap", Jval.valueOf(tierGap));
+        root.put("attemptLimit", Jval.valueOf(attemptLimit));
+        root.put("attemptWindowSeconds", Jval.valueOf(attemptWindowSeconds));
+        root.put("globalMultiplier", Jval.valueOf(globalMultiplier));
+        root.put("overrides", writeMap(overrides));
+        root.put("multipliers", writeMap(multipliers));
+        Jval list = Jval.newArray();
+        for(String id : blacklist) list.add(Jval.valueOf(id));
+        root.put("blacklist", list);
+        return root.toString(Jval.Jformat.plain);
     }
-    public static boolean allowed(UnlockableContent content){
-        if(blacklisted(content)) return false;
-        if(content instanceof UnitType unit){
-            return !unit.isBanned() && unit.isOnPlanet(Vars.state.getPlanet()) && (!unit.naval || Water.exists(unit));
-        }
-        return true;
-    }
-    public static Seq<UnlockableContent> catalog(){
-        ensure();
-        if(catalog == null){
-            Seq<UnlockableContent> out = new Seq<>();
-            for(Item item : Vars.content.items()) if(!blacklisted(item)) out.add(item);
-            for(UnitType unit : Vars.content.units()) if(!blacklisted(unit)) out.add(unit);
-            out.sort((a, b) -> {
-                int byValue = Double.compare(unit(a), unit(b));
-                return byValue != 0 ? byValue : id(a).compareTo(id(b));
-            });
-            catalog = out;
-        }
-        return catalog;
-    }
-    public static double tierFactor(UnlockableContent input, UnlockableContent target){
-        double stake = unit(input), prize = unit(target);
-        if(stake <= 0 || prize <= 0) return 0;
-        double ratio = prize / stake;
-        return ratio <= Config.active.tierGap ? 1.0 : Math.pow(Config.active.tierGap / ratio, 3.0);
-    }
-    public static double tierFactor(UnlockableContent input, double inputValue, UnlockableContent target){
-        double stake = target instanceof UnitType && input instanceof Item ? inputValue : unit(input), prize = unit(target);
-        if(stake <= 0 || prize <= 0) return 0;
-        double ratio = prize / stake;
-        return ratio <= Config.active.tierGap ? 1.0 : Math.pow(Config.active.tierGap / ratio, 3.0);
-    }
-    public static double rawChance(UnlockableContent input, double inputValue, UnlockableContent target, int count){
-        double prize = unit(target) * count;
-        if(input == null || target == null || inputValue <= 0 || prize <= 0) return 0;
-        return Math.min(Config.active.maxChance, Config.active.houseEdge * inputValue / prize) * tierFactor(input, inputValue, target);
-    }
-    public static boolean playable(double chance){
-        return chance > 0 && chance >= Config.active.minChance;
-    }
-    private static void ensure(){
-        if(table != null && tableVersion == Config.version) return;
-        tableVersion = Config.version;
-        table = compute();
-        catalog = null;
-    }
-    private static double powerPerSecond(Block block){
-        return block.consPower == null ? 0 : block.consPower.usage * 60.0;
-    }
-    private static double liquidPerCraft(Block block, double craftTime){
-        double sum = 0;
-        for(Consume consume : block.consumers) if(consume instanceof ConsumeLiquidBase liquid) sum += liquid.amount * craftTime;
-        return sum;
-    }
-    private static class Recipe{
-        final Item result;
-        final double count;
-        final double surcharge;
-        final Seq<ItemStack> items = new Seq<>();
-        Recipe(Item result, double count, double surcharge){
-            this.result = result;
-            this.count = count;
-            this.surcharge = surcharge;
-        }
-        double cost(ObjectMap<UnlockableContent, Double> values){
-            double sum = surcharge;
-            for(ItemStack stack : items){
-                Double value = values.get(stack.item);
-                if(value == null) return Double.POSITIVE_INFINITY;
-                sum += value * stack.amount;
-            }
-            return sum <= 0 ? Double.POSITIVE_INFINITY : sum / count;
-        }
-    }
-    private static Seq<Recipe> recipes(){
-        Seq<Recipe> out = new Seq<>();
-        for(Block block : Vars.content.blocks()){
-            if(!(block instanceof GenericCrafter crafter) || crafter.outputItems == null) continue;
-            ConsumeItems consume = block.findConsumer(c -> c instanceof ConsumeItems);
-            if(consume == null) continue;
-            double seconds = crafter.craftTime / 60.0;
-            double surcharge = seconds * (0.1 + powerPerSecond(block) * 0.004) + liquidPerCraft(block, crafter.craftTime) * 0.01;
-            for(ItemStack result : crafter.outputItems){
-                Recipe recipe = new Recipe(result.item, result.amount, surcharge);
-                recipe.items.addAll(consume.items);
-                out.add(recipe);
-            }
-        }
+    private static Jval writeMap(ObjectMap<String, Double> map){
+        Jval out = Jval.newObject();
+        for(var entry : map) out.put(entry.key, Jval.valueOf(entry.value.doubleValue()));
         return out;
     }
-    private static void relax(Seq<Recipe> recipes, ObjectMap<UnlockableContent, Double> values, ObjectSet<UnlockableContent> fixed){
-        for(int pass = 0; pass < 24; pass++){
-            boolean changed = false;
-            for(Recipe recipe : recipes){
-                if(fixed.contains(recipe.result)) continue;
-                double cost = recipe.cost(values);
-                if(Double.isInfinite(cost)) continue;
-                cost = Math.max(1, cost) * Config.active.craftMultiplier;
-                Double current = values.get(recipe.result);
-                if(current == null || cost < current - 1.0E-6){
-                    values.put(recipe.result, cost);
-                    changed = true;
-                }
+    public static Config parse(String text){
+        Config config = new Config();
+        try{
+            Jval root = Jval.read(text);
+            config.houseEdge = number(root, "houseEdge", config.houseEdge);
+            config.minChance = number(root, "minChance", config.minChance);
+            config.maxChance = number(root, "maxChance", config.maxChance);
+            config.spinTicks = (int)number(root, "spinTicks", config.spinTicks);
+            config.itemLimit = (int)number(root, "itemLimit", config.itemLimit);
+            config.unitLimit = (int)number(root, "unitLimit", config.unitLimit);
+            config.unitMultiplier = number(root, "unitMultiplier", config.unitMultiplier);
+            config.craftMultiplier = number(root, "craftMultiplier", config.craftMultiplier);
+            config.tierGap = number(root, "tierGap", config.tierGap);
+            config.attemptLimit = (int)number(root, "attemptLimit", config.attemptLimit);
+            config.attemptWindowSeconds = (int)number(root, "attemptWindowSeconds", config.attemptWindowSeconds);
+            config.globalMultiplier = number(root, "globalMultiplier", config.globalMultiplier);
+            readMap(root.get("overrides"), config.overrides);
+            readMap(root.get("multipliers"), config.multipliers);
+            if(root.get("blacklist") != null){
+                for(Jval id : root.get("blacklist").asArray()) config.blacklist.add(id.asString());
             }
-            if(!changed) break;
+        }catch(Exception e){
+            Log.err("Upgrader config is broken, defaults are used", e);
         }
+        config.sanitize();
+        return config;
     }
-    private static UnitType reference(){
-        UnitType found = Vars.content.unit("dagger");
-        if(found == null) found = Vars.content.unit("stell");
-        if(found != null) return found;
-        for(UnitType unit : Vars.content.units()) if(!unit.internal && unit.estimateDps() > 0 && (found == null || strength(unit) < strength(found))) found = unit;
-        return found;
+    private static double number(Jval root, String name, double fallback){
+        Jval value = root.get(name);
+        return value == null ? fallback : value.asDouble();
     }
-    private static double strength(UnitType unit){
-        double hp = unit.health * (1.0 + unit.armor / 10.0);
-        double utility = 6.0 + (unit.mineTier >= 0 ? 4.0 + 3.0 * unit.mineTier : 0) + (unit.buildSpeed > 0 ? 10.0 * unit.buildSpeed : 0) + 5.0 * unit.abilities.size;
-        double move = Math.max(0.8, Math.min(1.5, 0.8 + 0.4 * Math.sqrt(Math.max(0, unit.speed) / 0.7)));
-        double role = unit.flying ? 1.25 : unit.canBoost ? 1.1 : 1.0;
-        return Math.sqrt(hp * (unit.estimateDps() + utility)) * move * role;
-    }
-    private static void units(ObjectMap<UnlockableContent, Double> values, ObjectSet<UnlockableContent> fixed){
-        UnitType ref = reference();
-        if(ref == null) return;
-        double base = strength(ref);
-        for(UnitType unit : Vars.content.units()){
-            if(fixed.contains(unit) || unit.internal) continue;
-            values.put(unit, Math.max(2.0, 30.0 * Math.pow(strength(unit) / base, 1.15)));
+    private static void readMap(Jval object, ObjectMap<String, Double> into){
+        if(object == null) return;
+        for(var entry : object.asObject()){
+            double value = entry.value.asDouble();
+            if(value > 0 && !Double.isInfinite(value)) into.put(entry.key, value);
         }
-    }
-    private static ObjectMap<UnlockableContent, Double> compute(){
-        ObjectMap<UnlockableContent, Double> values = new ObjectMap<>();
-        ObjectSet<UnlockableContent> fixed = new ObjectSet<>();
-        for(Item item : Vars.content.items()){
-            Double override = Config.active.overrides.get(id(item));
-            if(override != null){
-                values.put(item, override);
-                fixed.add(item);
-            }else if(anchors.containsKey(item.name)){
-                values.put(item, anchors.get(item.name));
-                fixed.add(item);
-            }
-        }
-        for(UnitType unit : Vars.content.units()){
-            Double override = Config.active.overrides.get(id(unit));
-            if(override != null){
-                values.put(unit, override);
-                fixed.add(unit);
-            }
-        }
-        relax(recipes(), values, fixed);
-        units(values, fixed);
-        return values;
     }
 }
