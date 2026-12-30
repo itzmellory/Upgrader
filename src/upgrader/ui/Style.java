@@ -3,12 +3,43 @@ import arc.graphics.Pixmap;
 import arc.graphics.Texture;
 import arc.graphics.g2d.TextureRegion;
 public class Style{
-    public static final int ROOT_BORDER = 0xff39415a, ROOT_TOP = 0xff171b24, ROOT_BOTTOM = 0xff0f121a;
-    public static final int CARD_BORDER = 0xff2e3444, CARD_TOP = 0xff1e2330, CARD_BOTTOM = 0xff161a24;
-    public static final int HEX = 0x2ecba24e, SLOT_BG = 0xff0b0d12, SLOT_BORDER = 0xff3d465e;
-    public static final int TEXT = 0xffe6eaf2, DIM = 0xff8790a3, TRACK = 0xff222836;
-    public static final int ZONE_FROM = 0xffffe066, ZONE_TO = 0xffee8a2b, GOLD = 0xfff2c94c;
-    public static final int FACE = 0xff12151d;
+    public static int ROOT_BORDER, ROOT_TOP, ROOT_BOTTOM, CARD_BORDER, CARD_TOP, CARD_BOTTOM, HEX, SLOT_BG = 0xff0b0d12, SLOT_BORDER;
+    public static int TEXT = 0xffe6eaf2, DIM = 0xff8790a3, TRACK, ZONE_FROM, ZONE_TO, GOLD, FACE;
+    public static int ACTION_BORDER, ACTION_TOP, ACTION_BOTTOM, ACTION_TEXT, PANEL_TOP, PANEL_BOTTOM;
+    public static int themeId = 0;
+    private static mindustry.type.Planet themed;
+    private static boolean ready;
+    static{
+        theme(null);
+    }
+    public static void theme(mindustry.type.Planet planet){
+        if(ready && planet == themed) return;
+        ready = true;
+        themed = planet;
+        themeId++;
+        if(planet != null && planet == mindustry.content.Planets.serpulo){
+            ROOT_BORDER = 0xff5a4328; ROOT_TOP = 0xff241a12; ROOT_BOTTOM = 0xff150f0a;
+            CARD_BORDER = 0xff4a3a2a; CARD_TOP = 0xff2f2318; CARD_BOTTOM = 0xff201710;
+            HEX = 0x2eff9a3c; SLOT_BORDER = 0xff6a5238; TRACK = 0xff2a2018;
+            ZONE_FROM = 0xffffc266; ZONE_TO = 0xffe8661a; GOLD = 0xffffb347; FACE = 0xff1a130d;
+            ACTION_BORDER = 0xff6e3a10; ACTION_TOP = 0xffffc266; ACTION_BOTTOM = 0xffe8801f; ACTION_TEXT = 0xff2a1204;
+            PANEL_TOP = 0xff2a1f15; PANEL_BOTTOM = 0xff1a130d;
+        }else if(planet != null && planet == mindustry.content.Planets.erekir){
+            ROOT_BORDER = 0xff2f5a66; ROOT_TOP = 0xff0f1c24; ROOT_BOTTOM = 0xff0a1218;
+            CARD_BORDER = 0xff27424d; CARD_TOP = 0xff14262f; CARD_BOTTOM = 0xff0f1c24;
+            HEX = 0x2e5ce6ff; SLOT_BORDER = 0xff3d6573; TRACK = 0xff16262e;
+            ZONE_FROM = 0xff7df9ff; ZONE_TO = 0xff2e8cff; GOLD = 0xff6be4ff; FACE = 0xff0b1419;
+            ACTION_BORDER = 0xff1b5b66; ACTION_TOP = 0xff7ae8f5; ACTION_BOTTOM = 0xff2fa3c0; ACTION_TEXT = 0xff04222a;
+            PANEL_TOP = 0xff12242d; PANEL_BOTTOM = 0xff0b161c;
+        }else{
+            ROOT_BORDER = 0xff39415a; ROOT_TOP = 0xff171b24; ROOT_BOTTOM = 0xff0f121a;
+            CARD_BORDER = 0xff2e3444; CARD_TOP = 0xff1e2330; CARD_BOTTOM = 0xff161a24;
+            HEX = 0x2ecba24e; SLOT_BORDER = 0xff3d465e; TRACK = 0xff222836;
+            ZONE_FROM = 0xffffe066; ZONE_TO = 0xffee8a2b; GOLD = 0xfff2c94c; FACE = 0xff12151d;
+            ACTION_BORDER = 0xff6e5416; ACTION_TOP = 0xffe0b841; ACTION_BOTTOM = 0xffb0821f; ACTION_TEXT = 0xff241a03;
+            PANEL_TOP = 0xff1b202c; PANEL_BOTTOM = 0xff12151d;
+        }
+    }
     public static int lerp(int from, int to, float t){
         if(from == to) return from;
         t = Math.max(0f, Math.min(1f, t));
@@ -183,6 +214,25 @@ public class Style{
             int out = alpha << 24;
             for(int shift = 0; shift < 24; shift += 8){
                 out |= ((((src >> shift) & 255) * sa + ((dst >> shift) & 255) * da * (255 - sa) / 255) / alpha) << shift;
+            }
+            return out;
+        }
+        public TextureRegion bake(){
+            Pixmap pixmap = new Pixmap(width, height);
+            for(int y = 0; y < height; y++){
+                for(int x = 0; x < width; x++){
+                    int argb = pixels[y * width + x];
+                    pixmap.setRaw(x, y, argb << 8 | argb >>> 24);
+                }
+            }
+            Texture texture = new Texture(pixmap);
+            texture.setFilter(Texture.TextureFilter.nearest);
+            pixmap.dispose();
+            return new TextureRegion(texture);
+        }
+    }
+}
+5) * da * (255 - sa) / 255) / alpha) << shift;
             }
             return out;
         }
