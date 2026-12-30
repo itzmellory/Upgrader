@@ -1,48 +1,68 @@
 name: Build and Release
+
 on:
   push:
-    branches: [main, master]
   pull_request:
   workflow_dispatch:
+
 permissions:
   contents: write
+
 concurrency:
   group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-    - uses: actions/checkout@v4
-    - name: Trim leftovers after class end
-      run: |
-        find src -name '*.java' | while read f; do
-          awk '{print} /^}$/{exit}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-        done
-    - name: Set up JDK 17
-      uses: actions/setup-java@v4
-      with:
-        distribution: temurin
-        java-version: 17
-    - name: Build mod jar
-      run: |
-        BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-        export PATH="$BUILD_TOOLS:$PATH"
-        chmod +x ./gradlew
-        ./gradlew deploy
-    - name: Upload jar
-      uses: actions/upload-artifact@v4
-      with:
-        name: upgrader
-        path: build/libs/upgrader.jar
-    - name: Create release
-      if: github.event_name != 'pull_request'
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        VERSION=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\} *$/\1/p' mod.hjson)
-        TAG="v${VERSION}-build.${GITHUB_RUN_NUMBER}"
-        if gh release view "$TAG" > /dev/null 2>&1; then
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android build tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" "platforms;android-34"
+
+      - name: Build mod jar
+        run: |
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          export PATH="$BUILD_TOOLS:$PATH"
+          chmod +x ./gradlew
+          ./gradlew clean deploy
+
+      - name: Verify jar
+        run: |
+          test -s build/libs/upgrader.jar
+          VERSION=$(sed -n 's/^version: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p' mod.hjson | head -n 1)
+          test -n "$VERSION" || { echo "Could not read version from mod.hjson"; exit 1; }
+          echo "Building Upgrader version $VERSION"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrader
+          path: build/libs/upgrader.jar
+          if-no-files-found: error
+
+      - name: Create or update GitHub release
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^version: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p' mod.hjson | head -n 1)
+          if [ -z "$VERSION" ]; then
+            echo "Could not read version from mod.hjson"
+            exit 1
+          fi
+
+          TAG="v${VERSION}"
+          gh release view "$TAG" >/dev/null 2>&1 ||             gh release create "$TAG" --target "$GITHUB_SHA" --title "Upgrader $VERSION" --generate-notes
+
           gh release upload "$TAG" build/libs/upgrader.jar --clobber
-        else
-          gh release create "$TAG" build/libs/upgrader.jar --target "$GITHUB_SHA" --title "Upgrader $TAG" --generate-notes --latest
-        fi
