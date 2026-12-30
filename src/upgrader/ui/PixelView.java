@@ -21,6 +21,7 @@ public abstract class PixelView extends Element implements PixelFont.Dot, Style.
         {7,4,7,5,7}, {7,1,1,1,1}, {7,5,7,5,7}, {7,5,7,1,7}, {5,5,6,5,5}, {5,7,7,5,5}
     };
     private static TextureRegion background;
+    private static int backgroundTheme = -1;
     protected float scale = 1f, left, top, mouseX = -100, mouseY = -100, alpha = 1f;
     protected float offsetX, offsetY, zoom = 1f;
     private float pressX, pressY, lastDragY;
@@ -121,6 +122,7 @@ public abstract class PixelView extends Element implements PixelFont.Dot, Style.
     @Override
     public void draw(){
         validate();
+        Style.theme(Vars.state.getPlanet());
         long frame = Core.graphics.getFrameId();
         if(frame - lastFrame > 1){
             shownAt = Time.millis();
@@ -142,7 +144,8 @@ public abstract class PixelView extends Element implements PixelFont.Dot, Style.
         Draw.color();
     }
     protected void panel(){
-        if(background == null){
+        if(background == null || backgroundTheme != Style.themeId){
+            backgroundTheme = Style.themeId;
             Style.Canvas canvas = new Style.Canvas(WIDTH, HEIGHT);
             Style.card(canvas, 0, 0, WIDTH, HEIGHT, 6, Style.ROOT_BORDER, Style.ROOT_TOP, Style.ROOT_BOTTOM);
             background = canvas.bake();
