@@ -1,7 +1,9 @@
 package upgrader;
+import arc.graphics.Color;
 import arc.struct.ObjectMap;
 import arc.struct.ObjectSet;
 import arc.struct.Seq;
+import arc.util.Strings;
 import mindustry.Vars;
 import mindustry.content.Items;
 import mindustry.content.Planets;
@@ -23,6 +25,31 @@ public class Values{
     private static ObjectMap<UnlockableContent, Double> table;
     private static int tableVersion = -1;
     private static Seq<UnlockableContent> catalog;
+    private static final double[] TIERS = {3, 8, 20, 50, 120, 300, 800, 2500};
+    private static final int[] TIER_COLORS = {0xff9aa3b5, 0xff5ad07a, 0xff3fd0d0, 0xff4aa8ff, 0xffb36bff, 0xffff6bd0, 0xffff9a3c, 0xfff2c94c};
+    public static final int TOP_TIER = TIERS.length;
+    public static int tier(UnlockableContent content){
+        double value = unit(content);
+        int tier = 0;
+        while(tier < TIERS.length && value >= TIERS[tier]) tier++;
+        return tier;
+    }
+    public static int tierColor(int tier){
+        return TIER_COLORS[Math.max(0, Math.min(TIER_COLORS.length - 1, tier == TOP_TIER ? TOP_TIER - 1 : tier))];
+    }
+    public static String tierName(UnlockableContent content){
+        String name = Strings.stripColors(content.localizedName);
+        int tier = tier(content);
+        if(tier == TOP_TIER){
+            StringBuilder out = new StringBuilder();
+            for(int i = 0; i < name.length(); i++){
+                String hex = Color.HSVtoRGB(i * 360f / Math.max(1, name.length()), 70f, 100f).toString().substring(0, 6);
+                out.append("[#").append(hex).append(']').append(name.charAt(i)).append("[]");
+            }
+            return out.toString();
+        }
+        return "[#" + String.format("%06x", tierColor(tier) & 0xffffff) + "]" + name + "[]";
+    }
     public static String id(UnlockableContent content){
         return (content instanceof UnitType ? "unit:" : "item:") + content.name;
     }
@@ -60,7 +87,8 @@ public class Values{
         if(content instanceof UnitType unit){
             return !unit.isBanned() && unit.isOnPlanet(Vars.state.getPlanet()) && (!unit.naval || Water.exists(unit));
         }
-        return itemOnPlanet((Item)content, Vars.state.getPlanet());
+        Planet planet = Vars.state.getPlanet();
+        return content.isOnPlanet(planet) && itemOnPlanet((Item)content, planet);
     }
     private static boolean itemOnPlanet(Item item, Planet planet){
         boolean serpulo = Items.serpuloItems.contains(item), erekir = Items.erekirItems.contains(item);
@@ -145,6 +173,7 @@ public class Values{
             double seconds = crafter.craftTime / 60.0;
             double surcharge = seconds * (0.1 + powerPerSecond(block) * 0.004) + liquidPerCraft(block, crafter.craftTime) * 0.01;
             for(ItemStack result : crafter.outputItems){
+                if(result.item == null) continue;
                 Recipe recipe = new Recipe(result.item, result.amount, surcharge);
                 recipe.items.addAll(consume.items);
                 out.add(recipe);
@@ -176,12 +205,19 @@ public class Values{
         for(UnitType unit : Vars.content.units()) if(!unit.internal && unit.estimateDps() > 0 && (found == null || strength(unit) < strength(found))) found = unit;
         return found;
     }
+    private static double finite(double value, double fallback){
+        return Double.isNaN(value) || Double.isInfinite(value) ? fallback : value;
+    }
     private static double strength(UnitType unit){
-        double hp = unit.health * (1.0 + unit.armor / 10.0);
-        double utility = 6.0 + (unit.mineTier >= 0 ? 4.0 + 3.0 * unit.mineTier : 0) + (unit.buildSpeed > 0 ? 10.0 * unit.buildSpeed : 0) + 5.0 * unit.abilities.size;
-        double move = Math.max(0.8, Math.min(1.5, 0.8 + 0.4 * Math.sqrt(Math.max(0, unit.speed) / 0.7)));
-        double role = unit.flying ? 1.25 : unit.canBoost ? 1.1 : 1.0;
-        return Math.sqrt(hp * (unit.estimateDps() + utility)) * move * role;
+        try{
+            double hp = finite(unit.health, 100) * (1.0 + Math.max(0, finite(unit.armor, 0)) / 10.0);
+            double utility = 6.0 + (unit.mineTier >= 0 ? 4.0 + 3.0 * unit.mineTier : 0) + (unit.buildSpeed > 0 ? 10.0 * unit.buildSpeed : 0) + 5.0 * (unit.abilities == null ? 0 : unit.abilities.size);
+            double move = Math.max(0.8, Math.min(1.5, 0.8 + 0.4 * Math.sqrt(Math.max(0, finite(unit.speed, 0.5)) / 0.7)));
+            double role = unit.flying ? 1.25 : unit.canBoost ? 1.1 : 1.0;
+            return Math.max(1.0, finite(Math.sqrt(Math.max(1.0, hp) * (Math.max(0, finite(unit.estimateDps(), 0)) + utility)) * move * role, 1.0));
+        }catch(Throwable error){
+            return 1.0;
+        }
     }
     private static void units(ObjectMap<UnlockableContent, Double> values, ObjectSet<UnlockableContent> fixed){
         UnitType ref = reference();
@@ -189,7 +225,7 @@ public class Values{
         double base = strength(ref);
         for(UnitType unit : Vars.content.units()){
             if(fixed.contains(unit) || unit.internal) continue;
-            values.put(unit, Math.max(2.0, 30.0 * Math.pow(strength(unit) / base, 1.15)));
+            values.put(unit, Math.max(2.0, Math.min(1.0E7, finite(30.0 * Math.pow(strength(unit) / base, 1.15), 30.0))));
         }
     }
     private static ObjectMap<UnlockableContent, Double> compute(){
@@ -213,6 +249,10 @@ public class Values{
             }
         }
         relax(recipes(), values, fixed);
+        Item surge = Vars.content.item("surge-alloy"), phase = Vars.content.item("phase-fabric");
+        if(surge != null && phase != null && !fixed.contains(surge) && values.containsKey(surge) && values.containsKey(phase)){
+            values.put(surge, Math.max(values.get(surge), values.get(phase) * 1.35));
+        }
         units(values, fixed);
         return values;
     }
