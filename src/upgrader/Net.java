@@ -32,6 +32,8 @@ public class Net{
         UnlockableContent target;
         int count;
         long due;
+        String name;
+        double chance;
     }
     public static class Result{
         public boolean win;
@@ -176,6 +178,8 @@ public class Net{
             next.team = team;
             next.target = target;
             next.count = count;
+            next.name = Strings.stripColors(player.name);
+            next.chance = chance;
             next.due = Time.millis() + result.ticks * 50L;
             pending.add(next);
         }
@@ -199,6 +203,7 @@ public class Net{
     private static void grant(Pending win){
         Building core = win.team.core();
         if(core == null) return;
+        announce(win);
         if(win.target instanceof Item item){
             core.items.add(item, win.count);
             return;
@@ -224,10 +229,40 @@ public class Net{
             }
         }
     }
+    private static void announce(Pending win){
+        if(Values.tier(win.target) < 4 || win.name == null) return;
+        Call.sendMessage("[gold]★[] [white]" + win.name + "[] [lightgray]won[] " + win.count + "× " + Values.tierName(win.target) + " [lightgray](" + String.format(java.util.Locale.ROOT, "%.2f%%", win.chance * 100.0) + ")[]");
+    }
     private static Seq<Tile> landing(Building core, int count){
         Seq<Tile> out = new Seq<>();
         int cx = Vars.world.toTile(core.x), cy = Vars.world.toTile(core.y), start = core.block.size / 2 + 1, want = Math.max(count, 8);
         for(int r = start; r <= 40 && out.size < want * 2; r++){
+            for(int dx = -r; dx <= r; dx++){
+                for(int dy = -r; dy <= r; dy++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != r) continue;
+                    Tile tile = Vars.world.tile(cx + dx, cy + dy);
+                    if(tile != null && !tile.solid() && !tile.isDeep() && tile.build == null) out.add(tile);
+                }
+            }
+        }
+        out.shuffle();
+        return out;
+    }
+    public static int cooldown(String uuid){
+        int limit = Config.active.attemptLimit;
+        long window = Config.active.attemptWindowSeconds * 1000L;
+        Seq<Long> recent = attempts.get(uuid);
+        if(limit <= 0 || window <= 0 || recent == null) return 0;
+        long now = Time.millis();
+        recent.removeAll(time -> time <= now - window);
+        if(recent.size < limit) return 0;
+        return (int)Math.max(1L, (recent.first() + window - now + 999L) / 1000L);
+    }
+    private static void record(String uuid){
+        if(Config.active.attemptLimit > 0 && Config.active.attemptWindowSeconds > 0) attempts.get(uuid, Seq::new).add(Time.millis());
+    }
+}
+ && out.size < want * 2; r++){
             for(int dx = -r; dx <= r; dx++){
                 for(int dy = -r; dy <= r; dy++){
                     if(Math.max(Math.abs(dx), Math.abs(dy)) != r) continue;
