@@ -214,7 +214,30 @@ public class Net{
                 spread = 3f;
             }
         }
-        for(int i = 0; i < win.count; i++) unit.spawn(win.team, x + Mathf.range(spread), y + Mathf.range(spread));
+        Seq<Tile> spots = !unit.naval && !unit.flying ? landing(core, win.count) : null;
+        for(int i = 0; i < win.count; i++){
+            if(spots != null && !spots.isEmpty()){
+                Tile spot = spots.get(i % spots.size);
+                unit.spawn(win.team, spot.worldx() + Mathf.range(2f), spot.worldy() + Mathf.range(2f));
+            }else{
+                unit.spawn(win.team, x + Mathf.range(spread), y + Mathf.range(spread));
+            }
+        }
+    }
+    private static Seq<Tile> landing(Building core, int count){
+        Seq<Tile> out = new Seq<>();
+        int cx = Vars.world.toTile(core.x), cy = Vars.world.toTile(core.y), start = core.block.size / 2 + 1, want = Math.max(count, 8);
+        for(int r = start; r <= 40 && out.size < want * 2; r++){
+            for(int dx = -r; dx <= r; dx++){
+                for(int dy = -r; dy <= r; dy++){
+                    if(Math.max(Math.abs(dx), Math.abs(dy)) != r) continue;
+                    Tile tile = Vars.world.tile(cx + dx, cy + dy);
+                    if(tile != null && !tile.solid() && !tile.isDeep() && tile.build == null) out.add(tile);
+                }
+            }
+        }
+        out.shuffle();
+        return out;
     }
     public static int cooldown(String uuid){
         int limit = Config.active.attemptLimit;
@@ -228,6 +251,9 @@ public class Net{
     }
     private static void record(String uuid){
         if(Config.active.attemptLimit > 0 && Config.active.attemptWindowSeconds > 0) attempts.get(uuid, Seq::new).add(Time.millis());
+    }
+}
+.get(uuid, Seq::new).add(Time.millis());
     }
 }
 ttempts.get(uuid, Seq::new).add(Time.millis());
