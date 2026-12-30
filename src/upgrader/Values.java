@@ -3,9 +3,12 @@ import arc.struct.ObjectMap;
 import arc.struct.ObjectSet;
 import arc.struct.Seq;
 import mindustry.Vars;
+import mindustry.content.Items;
+import mindustry.content.Planets;
 import mindustry.ctype.UnlockableContent;
 import mindustry.type.Item;
 import mindustry.type.ItemStack;
+import mindustry.type.Planet;
 import mindustry.type.UnitType;
 import mindustry.world.Block;
 import mindustry.world.blocks.production.GenericCrafter;
@@ -57,6 +60,12 @@ public class Values{
         if(content instanceof UnitType unit){
             return !unit.isBanned() && unit.isOnPlanet(Vars.state.getPlanet()) && (!unit.naval || Water.exists(unit));
         }
+        return itemOnPlanet((Item)content, Vars.state.getPlanet());
+    }
+    private static boolean itemOnPlanet(Item item, Planet planet){
+        boolean serpulo = Items.serpuloItems.contains(item), erekir = Items.erekirItems.contains(item);
+        if(planet == Planets.erekir) return erekir || !serpulo;
+        if(planet == Planets.serpulo) return serpulo || !erekir;
         return true;
     }
     public static Seq<UnlockableContent> catalog(){
