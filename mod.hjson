@@ -1,9 +1,9 @@
 name: "upgrader"
 displayName: "[#ffe670]U[][#fdd966]p[][#facc5c]g[][#f8bf52]r[][#f5b149]a[][#f3a43f]d[][#f09735]e[][#ee8a2b]r[]"
-subtitle: "Spin the wheel | Крути колесо"
+subtitle: "Spin the wheel"
 author: "[#ffe670]M[][#fcd764]e[][#f9c759]l[][#f6b84e]l[][#f4a942]o[][#f19936]r[][#ee8a2b]y[]"
 main: "upgrader.UpgraderMod"
-version: "1.5.1"
+version: "1.5.2"
 minGameVersion: 160
 java: true
 description:
