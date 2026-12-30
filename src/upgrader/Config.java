@@ -5,12 +5,12 @@ import arc.struct.ObjectSet;
 import arc.util.Log;
 import arc.util.serialization.Jval;
 public class Config{
-    private static final String KEY = "upgrader-balance-4";
+    private static final String KEY = "upgrader-balance-5";
     public static Config active = new Config();
     public static int version;
     public double houseEdge = 0.9;
     public double minChance = 0.01;
-    public double maxChance = 0.7;
+    public double maxChance = 0.8;
     public int spinTicks = 70;
     public int itemLimit = 500;
     public int unitLimit = 16;
@@ -42,8 +42,8 @@ public class Config{
         minChance = clamp(minChance, 0, 1);
         maxChance = Math.max(clamp(maxChance, 0.01, 1), minChance);
         spinTicks = (int)clamp(spinTicks, 20, 600);
-        itemLimit = (int)clamp(itemLimit, 1, 100);
-        unitLimit = (int)clamp(unitLimit, 1, 8);
+        itemLimit = (int)clamp(itemLimit, 1, 500);
+        unitLimit = (int)clamp(unitLimit, 1, 16);
         unitMultiplier = clamp(unitMultiplier, 0.1, 10);
         craftMultiplier = clamp(craftMultiplier, 1, 3);
         tierGap = clamp(tierGap, 1, 50);
