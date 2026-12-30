@@ -111,8 +111,8 @@ public class ConfigDialog{
         }
         private static double[] range(String key){
             return switch(key){
-                case "item_limit" -> new double[]{1, 100, 1};
-                case "unit_limit" -> new double[]{1, 8, 1};
+                case "item_limit" -> new double[]{1, 500, 1};
+                case "unit_limit" -> new double[]{1, 16, 1};
                 case "spin_ticks" -> new double[]{20, 200, 5};
                 case "attempt_limit" -> new double[]{0, 60, 1};
                 case "attempt_window" -> new double[]{0, 600, 10};
@@ -303,117 +303,6 @@ public class ConfigDialog{
                 double[] range = range(key);
                 float ry = 45 + i * 24, shift = Math.round(slideIn(now, i));
                 Style.card(this, (int)(8 + shift), (int)ry - 1, (int)(280 + shift), (int)ry + 21, 4, Style.CARD_BORDER, Style.CARD_TOP, Style.CARD_BOTTOM);
-                fitted(tr(key), 14 + shift, ry + 2, 112, Style.TEXT, true);
-                text(exact(get(key)), 14 + shift, ry + 12, Style.GOLD, false);
-                button(130 + shift, ry + 2, 14, 16, "-", Style.TEXT, false, editable());
-                button(248 + shift, ry + 2, 14, 16, "+", Style.TEXT, false, editable());
-                text("?", 270 + shift, ry + 6, hover(264, ry, 16, 18) ? Style.GOLD : Style.DIM, true);
-                float target = (float)Mathf.clamp((float)((get(key) - range[0]) / (range[1] - range[0])));
-                knobs[i] = Mathf.lerp(knobs[i], target, 0.25f);
-                int filled = (int)(148 + knobs[i] * 96 + shift);
-                Style.rounded(this, (int)(148 + shift), (int)ry + 8, (int)(244 + shift), (int)ry + 13, 2, Style.TRACK, Style.TRACK);
-                Style.rounded(this, (int)(148 + shift), (int)ry + 8, Math.max((int)(150 + shift), filled), (int)ry + 13, 2, Style.ZONE_FROM, Style.ZONE_TO);
-                int grow = sliding == i || hover(144, ry, 104, 18) ? 1 : 0;
-                Style.rounded(this, filled - 2 - grow, (int)ry + 5 - grow, filled + 3 + grow, (int)ry + 16 + grow, 2, Style.GOLD, Style.GOLD);
-                if(hover(8, ry, 120, 18) || hover(262, ry, 20, 18)) hint = tr(key + ".tooltip");
-            }
-            if(hint != null) hintBox(hint);
-        }
-        private void hintBox(String hint){
-            float ty = Mathf.clamp(mouseY + 12, 42, 176);
-            Style.card(this, 30, (int)ty, 258, (int)ty + 34, 4, Style.GOLD, Style.FACE, Style.FACE);
-            block(hint, "", 144, ty + 4, 216, 28);
-        }
-        private void drawPrices(long now){
-            if(list.isEmpty()) centered(tr("empty"), 144, 110, 250, Style.DIM);
-            for(int i = 0; i < ROWS && scroll + i < list.size; i++){
-                UnlockableContent content = list.get(scroll + i);
-                String id = Values.id(content);
-                int ry = 42 + i * 24, shift = Math.round(slideIn(now, i));
-                boolean off = draft.blacklist.contains(id);
-                Style.card(this, 8 + shift, ry, 280 + shift, ry + 22, 4, changed(id) ? Style.GOLD : Style.CARD_BORDER, Style.CARD_TOP, Style.CARD_BOTTOM);
-                icon(content.uiIcon, 12 + shift, ry + 3, 16, off ? 0.35f : 1f);
-                fitted(content.localizedName, 32 + shift, ry + 3, 128, off ? Style.DIM : Style.TEXT, true);
-                double base = draft.overrides.get(id, Values.raw(content));
-                double total = base * draft.globalMultiplier * draft.multipliers.get(id, 1.0) * (content instanceof UnitType ? draft.unitMultiplier : 1);
-                fitted("×" + exact(draft.multipliers.get(id, 1.0)), 32 + shift, ry + 13, 128, Style.DIM, false);
-                button(164 + shift, ry + 3, 16, 16, "-", Style.TEXT, false, editable());
-                button(182 + shift, ry + 3, 52, 16, compact(Math.round(total)), Style.GOLD, draft.overrides.containsKey(id), editable());
-                button(236 + shift, ry + 3, 16, 16, "+", Style.TEXT, false, editable());
-                button(258 + shift, ry + 3, 18, 16, off ? "×" : "+", off ? 0xffff5555 : 0xff55ff55, false, editable());
-                if(!off){
-                    rect(262 + shift, ry + 5, 11, 11, 0xff262c3a);
-                    for(int p = 0; p < 3; p++) rect(263 + shift + p, ry + 9 + p, 2, 2, 0xff55ff55);
-                    for(int p = 0; p < 5; p++) rect(266 + shift + p, ry + 11 - p, 2, 2, 0xff55ff55);
-                }
-            }
-            if(list.size > ROWS){
-                float h = 166f * ROWS / list.size;
-                rect(283, 42, 2, 166, Style.TRACK);
-                rect(283, 42 + (166 - h) * scroll / (list.size - ROWS), 2, h, Style.GOLD);
-            }
-        }
-    }
-}
-        }
-        }
-        private void clickPrice(float mx, float my){
-            for(int i = 0; i < ROWS && scroll + i < list.size; i++){
-                int ry = 42 + i * 24;
-                if(!inBox(mx, my, 8, ry, 272, 22)) continue;
-                UnlockableContent content = list.get(scroll + i);
-                String id = Values.id(content);
-                if(mx >= 258){
-                    if(!draft.blacklist.remove(id)) draft.blacklist.add(id);
-                }else if(inBox(mx, my, 164, ry, 18, 22) || inBox(mx, my, 236, ry, 18, 22)){
-                    double next = Math.round(draft.multipliers.get(id, 1.0) * (mx < 200 ? 0.8 : 1.25) * 100.0) / 100.0;
-                    if(Math.abs(next - 1) < 0.03) draft.multipliers.remove(id);
-                    else draft.multipliers.put(id, Math.max(0.05, Math.min(100, next)));
-                }else if(inBox(mx, my, 182, ry, 54, 22)){
-                    Vars.ui.showTextInput(content.localizedName, tr("base_price"), 16, draft.overrides.containsKey(id) ? exact(draft.overrides.get(id)) : "", false, text -> {
-                        double value = Strings.parseDouble(text, -1);
-                        if(value > 0) draft.overrides.put(id, value);
-                        else draft.overrides.remove(id);
-                        apply();
-                        refilter();
-                    });
-                    return;
-                }else{
-                    return;
-                }
-                apply();
-                UpgraderDialog.clickSound();
-                return;
-            }
-        }
-        @Override
-        protected void paint(){
-            long now = Time.millis();
-            panel();
-            String title = tr("title");
-            float size = Math.min(1.4f, 230f / Math.max(1f, textWidth(title)));
-            text(title, (float)Math.floor(144 - textWidth(title) * size / 2f), 6, size, Style.TEXT, true);
-            text("×", WIDTH - 13, 6, hover(WIDTH - 20, 2, 18, 18) ? 0xffffffff : Style.DIM, true);
-            for(int i = 0; i < TABS.length; i++) button(8 + i * 91, 22, 90, 16, tr("tab." + TABS[i]), Style.TEXT, tab == i, true);
-            if(tab == 2) drawPrices(now);
-            else drawValues(now);
-            if(tab == 2) button(8, 214, 132, 18, tr("filter." + filter), Style.TEXT, false, true);
-            else if(!editable()) fitted(tr("readonly"), 10, 219, 132, 0xffff5555, false);
-            else fitted(tr("autosave"), 10, 219, 132, Style.DIM, false);
-            boolean confirm = now - resetAt < 3000;
-            button(148, 214, 132, 18, tr(confirm ? "reset_confirm" : "reset"), confirm ? 0xffff5555 : Style.TEXT, false, editable());
-        }
-        private float slideIn(long now, int row){
-            float t = Mathf.clamp((now - tabAt - row * 35f) / 220f);
-            return (1f - backOut(t)) * 40f;
-        }
-        private void drawValues(long now){
-            String hint = null;
-            for(int i = 0; i < keys().length; i++){
-                String key = keys()[i];
-                double[] range = range(key);
-                float ry = 46 + i * 28, shift = Math.round(slideIn(now, i));
-                Style.card(this, (int)(8 + shift), (int)ry - 2, (int)(280 + shift), (int)ry + 22, 4, Style.CARD_BORDER, Style.CARD_TOP, Style.CARD_BOTTOM);
                 fitted(tr(key), 14 + shift, ry + 2, 112, Style.TEXT, true);
                 text(exact(get(key)), 14 + shift, ry + 12, Style.GOLD, false);
                 button(130 + shift, ry + 2, 14, 16, "-", Style.TEXT, false, editable());
